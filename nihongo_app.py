@@ -19,7 +19,7 @@ Conversations sheet expected columns:
   | best_response_japanese | best_response_romaji_english
 """
 
-import os, random, re
+import os, random, re, html
 import pandas as pd
 import streamlit as st
 
@@ -27,7 +27,7 @@ import streamlit as st
 
 st.set_page_config(
     page_title="Nihongo Life にほんごライフ",
-    page_icon="🇯🇵",
+    page_icon=":material/translate:",
     layout="centered",
 )
 
@@ -80,135 +80,227 @@ FONT_FILL_TRANSLATE = 0.875  # rem  — English translation below (tkinter: Helv
 FONT_FILL_FEEDBACK  = 1.50   # rem  — "Correct!" / "Answer: …" (tkinter: Helvetica 24)
 FONT_FILL_MC        = 1.875  # rem  — Multiple-choice option buttons (tkinter: Helvetica 30)
 
-# ─── CSS theming (dark terminal feel) ─────────────────────────────────────────
+# ─── CSS theming ("Washi" — Japanese paper, sumi ink, one hinomaru red) ───────
+#
+# Palette
+#   washi paper    #f6f2e9      surface / card  #fffdf8
+#   sumi ink       #1c1a17      muted ink       #8a8273
+#   hinomaru red   #9e2b25      matcha green    #4f7a3a      gold (skip)  #b08a2e
+#   hairline       #e7dfce
+#
+# Headings and Japanese text are set in Noto Serif JP for an editorial, hand-set
+# feel; Latin body text uses Inter. Colours and structure live here; the FONT_*
+# constants above still drive every size.
+
+WASHI       = "#f6f2e9"
+SURFACE     = "#fffdf8"
+INK         = "#1c1a17"
+INK_MUTED   = "#8a8273"
+RED         = "#9e2b25"
+GREEN       = "#4f7a3a"
+GOLD        = "#b08a2e"
+HAIRLINE    = "#e7dfce"
 
 st.markdown(f"""
 <style>
-  /* ── global background ── */
-  html, body, [data-testid="stAppViewContainer"] {{
-      background: #000 !important;
-      color: #fff;
-  }}
-  [data-testid="stSidebar"] {{ background: #0a0a0a !important; }}
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@500;600;700&display=swap');
 
-  /* ── headings & text ── */
-  h1, h2, h3 {{ color: #00ccff !important; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }}
-  p, label, span {{ color: #ffffff; }}
+  /* ── base surfaces ── */
+  html, body, [data-testid="stAppViewContainer"] {{
+      background: {WASHI};
+      color: {INK};
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }}
+  [data-testid="stHeader"] {{ background: transparent; }}
+  [data-testid="stSidebar"] {{ background: {SURFACE}; }}
+  .block-container {{ max-width: 760px; }}
+
+  /* ── headings ── */
+  h1, h2, h3 {{
+      font-family: 'Noto Serif JP', 'Inter', serif !important;
+      color: {INK} !important;
+      font-weight: 600;
+      letter-spacing: .01em;
+  }}
+  p, label, span, div {{ color: {INK}; }}
 
   /* ── banner ── */
-  .nihongo-banner {{
-      text-align: center;
-      padding: 28px 20px 20px;
-      margin-bottom: 8px;
-  }}
+  .nihongo-banner {{ text-align: center; padding: 30px 20px 14px; margin-bottom: 4px; }}
   .nihongo-banner .title-jp {{
-      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      font-family: 'Noto Serif JP', serif;
+      font-size: {FONT_BANNER + 0.5}rem;
+      font-weight: 700;
+      color: {RED};
+      letter-spacing: 0.06em;
+      display: block;
+  }}
+  .nihongo-banner .title-en {{
+      font-family: 'Inter', sans-serif;
       font-size: {FONT_BANNER}rem;
-      font-weight: bold;
-      color: #00ccff;
+      font-weight: 600;
+      color: {INK};
       letter-spacing: 0.04em;
       display: block;
+      margin-top: 2px;
   }}
   .nihongo-banner .subtitle {{
-      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      font-family: 'Inter', sans-serif;
       font-size: {FONT_MENU_SUBTITLE}rem;
-      color: #aaaaaa;
-      margin-top: 6px;
+      color: {INK_MUTED};
+      margin-top: 8px;
       display: block;
   }}
 
-  /* ── chat bubbles ── */
-  .npc-line    {{ color: #00ccff;  font-size: {FONT_NPC_SPEECH}rem;    font-weight: bold; margin: 4px 0; }}
-  .romaji-line {{ color: #aaaaaa;  font-size: {FONT_NPC_ROMAJI}rem;    margin: 0 0 8px 16px; }}
-  .player-line {{ color: #00cc66;  font-size: {FONT_PLAYER_SPEECH}rem; margin: 4px 0; }}
-  .sys-line    {{ color: #888888;  font-size: {FONT_CHAT_SYSTEM}rem;   font-style: italic; margin: 6px 0; }}
-  .good-line   {{ color: #00cc66;  font-size: {FONT_PLAYER_SPEECH}rem; }}
-  .bad-line    {{ color: #ff4444;  font-size: {FONT_PLAYER_SPEECH}rem; }}
+  /* ── conversation: native chat bubbles ── */
+  [data-testid="stChatMessage"] {{
+      background: {SURFACE};
+      border: 1px solid {HAIRLINE};
+      border-radius: 14px;
+      padding: 12px 16px 14px;
+      align-items: flex-start;        /* top-align avatar with the text */
+      height: auto !important;         /* grow to fit every line */
+      overflow: visible !important;    /* never clip the romaji line */
+  }}
+  /* Streamlit forces the content column to the avatar's height; let it grow so
+     the third line (romaji) stays inside the bubble instead of spilling below. */
+  [data-testid="stChatMessageContent"] {{
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+  }}
+  [data-testid="stChatMessage"] .stMarkdown,
+  [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] {{
+      height: auto !important;
+  }}
+  [data-testid="stChatMessageAvatarUser"],
+  [data-testid="stChatMessageAvatarAssistant"] {{
+      background: #efe8d8 !important; color: {RED} !important;
+  }}
+  /* user replies get a red left-rule so they read as "you" at a glance */
+  [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {{
+      border-left: 3px solid {RED};
+      background: #fbf6ee;
+  }}
+  .chat-jp {{ font-family: 'Noto Sans JP', sans-serif; font-size: {FONT_NPC_SPEECH * 0.8}rem;
+              font-weight: 500; color: {INK}; line-height: 1.45; }}
+  .chat-ro {{ font-size: {FONT_NPC_ROMAJI}rem; color: {INK_MUTED}; margin-top: 3px; }}
+  .chat-name {{ font-size: 0.72rem; letter-spacing: .08em; text-transform: uppercase;
+                color: {INK_MUTED}; margin-bottom: 3px; }}
+  .chat-sys {{ text-align: center; color: {INK_MUTED}; font-size: {FONT_CHAT_SYSTEM}rem;
+               font-style: italic; margin: 8px 0; }}
 
-  /* ── drill cards ── */
-  .drill-prompt    {{ font-size: {FONT_DRILL_PROMPT}rem; font-weight: bold; text-align: center;
-                      color: #ffffff; margin: 20px 0; }}
-  .drill-feedback  {{ font-size: {FONT_DRILL_FEEDBACK}rem; text-align: center; margin: 10px 0;
-                      font-weight: bold; padding: 10px 0; }}
-  .correct-fb {{ color: #00cc66; }}
-  .wrong-fb   {{ color: #ff4444; }}
-  .skip-fb    {{ color: #ffcc00; }}
+  /* ── drill / fill cards ── */
+  .drill-prompt {{ font-family: 'Noto Serif JP', serif; font-size: {FONT_DRILL_PROMPT * 0.85}rem;
+                   font-weight: 600; text-align: center; color: {INK}; margin: 22px 0 16px; }}
+  .drill-feedback {{ font-size: {FONT_DRILL_FEEDBACK * 0.78}rem; text-align: center; margin: 12px 0;
+                     font-weight: 600; padding: 6px 0; }}
+  .correct-fb {{ color: {GREEN}; }}
+  .wrong-fb   {{ color: {RED}; }}
+  .skip-fb    {{ color: {GOLD}; }}
 
-  /* ── fill-blank question ── */
-  .fill-question {{ font-size: {FONT_FILL_QUESTION}rem; text-align: center; color: #ffffff;
-                    margin: 20px 0; font-weight: normal; }}
-  .fill-translate {{ font-size: {FONT_FILL_TRANSLATE}rem; text-align: center; color: #aaaaaa; margin-bottom: 12px; }}
-  .fill-feedback  {{ font-size: {FONT_FILL_FEEDBACK}rem; text-align: center; margin: 10px 0;
-                     font-weight: bold; padding: 10px 0; }}
+  .fill-question {{ font-family: 'Noto Serif JP', serif; font-size: {FONT_FILL_QUESTION * 0.85}rem;
+                    text-align: center; color: {INK}; margin: 22px 0 6px; font-weight: 500; }}
+  .fill-translate {{ font-size: {FONT_FILL_TRANSLATE}rem; text-align: center; color: {INK_MUTED};
+                     margin-bottom: 12px; }}
 
-  /* ── general buttons ── */
+  /* ── buttons: ghost (default) and primary (red) ── */
   .stButton > button {{
-      background: #1a1a1a !important;
-      color: #fff !important;
-      border: 1px solid #3a3a3a !important;
-      border-radius: 8px !important;
+      background: {SURFACE} !important;
+      color: {INK} !important;
+      border: 1px solid {HAIRLINE} !important;
+      border-radius: 10px !important;
       font-size: {FONT_MENU_BUTTON}rem !important;
-      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif !important;
-      padding: 0.5rem 1rem !important;
-      transition: background 0.15s, border-color 0.15s;
+      font-family: 'Inter', sans-serif !important;
+      font-weight: 600 !important;
+      padding: 0.6rem 1rem !important;
+      transition: border-color .15s, background .15s, transform .05s;
   }}
   .stButton > button:hover {{
-      background: #2e2e2e !important;
-      border-color: #00ccff !important;
+      background: #fbf7ee !important;
+      border-color: {RED} !important;
+      color: {RED} !important;
+  }}
+  .stButton > button:active {{ transform: translateY(1px); }}
+  .stButton > button[kind="primary"] {{
+      background: {RED} !important;
+      border: 1px solid {RED} !important;
+  }}
+  .stButton > button[kind="primary"]:hover {{
+      background: #87231e !important;
+      border-color: #87231e !important;
+  }}
+  /* Every red (primary) button — regular OR form-submit (Send / Check) — gets
+     white label + white icon, throughout the app. [kind*="primary"] matches both
+     "primary" and "primaryFormSubmit". This overrides the global text colour. */
+  button[kind*="primary"],
+  button[kind*="primary"] * {{
+      color: #ffffff !important;
   }}
 
-  /* ── multiple-choice drill buttons — larger font ── */
+  /* ── multiple-choice option buttons — larger, serif for kana ── */
   [data-testid="stHorizontalBlock"] .stButton > button {{
-      font-size: {FONT_DRILL_MC}rem !important;
-      padding: 0.6rem 0.8rem !important;
+      font-family: 'Noto Serif JP', serif !important;
+      font-size: {FONT_DRILL_MC * 0.62}rem !important;
+      padding: 0.7rem 0.8rem !important;
       line-height: 1.3;
   }}
 
   /* ── text input ── */
   .stTextInput > div > div > input {{
-      background: #111 !important;
-      color: #fff !important;
-      border: 1px solid #444 !important;
-      border-radius: 6px !important;
+      background: {SURFACE} !important;
+      color: {INK} !important;
+      border: 1px solid {HAIRLINE} !important;
+      border-radius: 8px !important;
       font-size: {FONT_INPUT}rem !important;
-      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif !important;
+      font-family: 'Noto Sans JP', 'Inter', sans-serif !important;
   }}
+  .stTextInput > div > div > input:focus {{ border-color: {RED} !important; }}
 
-  /* ── section divider ── */
-  hr {{ border-color: #2a2a2a; }}
+  /* ── divider ── */
+  hr {{ border-color: {HAIRLINE}; }}
 
   /* ── hint box ── */
   .hint-box {{
-      background: #0e0e0e;
-      border: 1px solid #ffcc00;
+      background: #fbf6ea;
+      border: 1px solid {GOLD};
+      border-left: 4px solid {GOLD};
       border-radius: 10px;
-      padding: 16px 20px;
+      padding: 14px 18px;
       margin: 10px 0;
   }}
-  .hint-label    {{ font-size: {FONT_HINT_LABEL}rem;    color: #aaaaaa; margin-bottom: 4px; }}
-  .hint-japanese {{ font-size: {FONT_HINT_JAPANESE}rem; font-weight: bold; color: #ffcc00; }}
-  .hint-romaji   {{ font-size: {FONT_HINT_ROMAJI}rem;   color: #aaaaaa; margin-top: 4px; }}
+  .hint-label    {{ font-size: {FONT_HINT_LABEL}rem; color: {INK_MUTED};
+                    letter-spacing: .06em; text-transform: uppercase; margin-bottom: 4px; }}
+  .hint-japanese {{ font-family: 'Noto Sans JP', sans-serif; font-size: {FONT_HINT_JAPANESE}rem;
+                    font-weight: 700; color: {RED}; }}
+  .hint-romaji   {{ font-size: {FONT_HINT_ROMAJI}rem; color: {INK_MUTED}; margin-top: 4px; }}
 
   /* ── study menu heading ── */
-  .study-title {{ font-size: {FONT_STUDY_TITLE}rem; font-weight: bold; color: #00ccff; margin-bottom: 12px; }}
+  .study-title {{ font-family: 'Noto Serif JP', serif; font-size: {FONT_STUDY_TITLE}rem;
+                  font-weight: 600; color: {INK}; margin-bottom: 14px; }}
+  .study-title .accent {{ color: {RED}; }}
 
-  /* ── caption / progress text ── */
-  .stCaption, [data-testid="stCaptionContainer"] {{ font-size: {FONT_DRILL_PROGRESS}rem !important; color: #666 !important; }}
+  /* ── caption / progress chip ── */
+  .stCaption, [data-testid="stCaptionContainer"] {{
+      font-size: {FONT_DRILL_PROGRESS}rem !important; color: {INK_MUTED} !important;
+  }}
 
-  /* ── topbar logo ── */
-  .topbar-logo {{ font-size: {FONT_TOPBAR_LOGO}rem; color: #00ccff; font-weight: bold; }}
-  .topbar-npc  {{ font-size: {FONT_TOPBAR_BUTTONS}rem; color: #aaaaaa; }}
+  /* ── topbar ── */
+  .topbar-logo {{ font-family: 'Noto Serif JP', serif; font-size: {FONT_TOPBAR_LOGO}rem;
+                  color: {RED}; font-weight: 700; }}
+  .topbar-npc  {{ font-size: {FONT_TOPBAR_BUTTONS}rem; color: {INK_MUTED}; }}
 
   /* ── stats line ── */
-  .stats-line {{ color: #444; text-align: center; font-size: 0.8rem; margin-top: 4px; }}
+  .stats-line {{ color: {INK_MUTED}; text-align: center; font-size: 0.85rem; margin-top: 6px; }}
+  .stats-line .g {{ color: {GREEN}; font-weight: 600; }}
+  .stats-line .r {{ color: {RED}; font-weight: 600; }}
 
   /* ── menu subtitle ── */
   .menu-subtitle {{
-      color: #aaaaaa;
+      color: {INK_MUTED};
       text-align: center;
       font-size: {FONT_MENU_SUBTITLE}rem;
-      margin-bottom: 20px;
-      line-height: 1.6;
+      margin-bottom: 22px;
+      line-height: 1.65;
   }}
 </style>
 """, unsafe_allow_html=True)
@@ -217,8 +309,9 @@ st.markdown(f"""
 
 BANNER_HTML = """
 <div class="nihongo-banner">
-  <span class="title-jp">NIHONGO LIFE &nbsp; にほんごライフ</span>
-  <span class="subtitle">Japanese Social RPG &mdash; Learn by talking</span>
+  <span class="title-jp">日本語ライフ</span>
+  <span class="title-en">Nihongo Life</span>
+  <span class="subtitle">Japanese Social RPG &mdash; learn by talking</span>
 </div>
 """
 
@@ -359,7 +452,8 @@ if not os.path.exists(DICT_PATH):
 
 data = load_dictionary(DICT_PATH)
 if data[0] is None:
-    st.error("❌ **Game_Dictionary.xlsx not found.**  Put it in the same folder as app.py, then refresh.")
+    st.error("**Game_Dictionary.xlsx not found.**  Put it in the same folder as app.py, then refresh.",
+             icon=":material/error:")
     st.stop()
 
 vocab_lookup, npc_list, vocab_df, hira, kata, fill_lines_all = data
@@ -462,11 +556,11 @@ def _drill_evaluate(given_display: str):
     if given_display == display_ans:
         st.session_state['drill_score']    += 1
         st.session_state['stats_correct']  += 1
-        st.session_state['drill_feedback'] = f"✅  Correct!  {display_ans}"
+        st.session_state['drill_feedback'] = f"Correct  —  {display_ans}"
         st.session_state['drill_fb_class'] = 'correct-fb'
     else:
         st.session_state['stats_wrong']    += 1
-        st.session_state['drill_feedback'] = f"❌  Answer: {display_ans}"
+        st.session_state['drill_feedback'] = f"Answer:  {display_ans}"
         st.session_state['drill_fb_class'] = 'wrong-fb'
     st.session_state['drill_answered']        = True
     st.session_state['drill_pending_advance'] = True
@@ -546,25 +640,28 @@ if st.session_state['screen'] == 'menu':
 
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("📚  Study with Sensei", use_container_width=True):
+        if st.button("Study with Sensei", icon=":material/school:",
+                     type="primary", use_container_width=True):
             go('study_menu')
             st.rerun()
-        if st.button("✏️  Fill-in-the-blank", use_container_width=True):
+        if st.button("Fill in the Blank", icon=":material/edit_note:",
+                     use_container_width=True):
             if fill_lines_all:
                 start_fill_blank()
                 st.rerun()
             else:
                 st.warning("No fill-blank data found.")
     with col2:
-        if st.button("🗣️  Talk to someone", use_container_width=True):
+        if st.button("Talk to Someone", icon=":material/forum:",
+                     type="primary", use_container_width=True):
             start_conversation()
             st.rerun()
 
     st.markdown("---")
     st.markdown(
         f"<p class='stats-line'>"
-        f"Session stats — ✅ {st.session_state['stats_correct']}  "
-        f"❌ {st.session_state['stats_wrong']}</p>",
+        f"Session &nbsp;&middot;&nbsp; <span class='g'>{st.session_state['stats_correct']} correct</span> "
+        f"&nbsp; <span class='r'>{st.session_state['stats_wrong']} missed</span></p>",
         unsafe_allow_html=True
     )
 
@@ -574,20 +671,21 @@ if st.session_state['screen'] == 'menu':
 
 elif st.session_state['screen'] == 'study_menu':
 
-    st.markdown("<div class='study-title'>Sensei &nbsp; 先生</div>", unsafe_allow_html=True)
+    st.markdown("<div class='study-title'>Sensei &nbsp;<span class='accent'>先生</span></div>",
+                unsafe_allow_html=True)
 
-    if st.button("📖  Vocabulary drill", use_container_width=True):
+    if st.button("Vocabulary drill", icon=":material/menu_book:", use_container_width=True):
         start_drill('vocab')
         st.rerun()
-    if st.button("ひ  Hiragana drill", use_container_width=True):
+    if st.button("Hiragana drill", icon=":material/translate:", use_container_width=True):
         start_drill('hira')
         st.rerun()
-    if st.button("カ  Katakana drill", use_container_width=True):
+    if st.button("Katakana drill", icon=":material/translate:", use_container_width=True):
         start_drill('kata')
         st.rerun()
 
     st.markdown("---")
-    if st.button("⬅️  Back to menu"):
+    if st.button("Back to menu", icon=":material/arrow_back:"):
         go_menu()
         st.rerun()
 
@@ -605,8 +703,9 @@ elif st.session_state['screen'] == 'drill':
     # ── finished? ──
     if idx >= len(deck):
         acc = (score / len(deck) * 100) if deck else 0
-        st.success(f"🎉 Drill complete!  Score: {score}/{len(deck)}  ({acc:.0f}%)")
-        if st.button("⬅️  Back to Sensei"):
+        st.success(f"Drill complete.  Score: {score}/{len(deck)}  ({acc:.0f}%)",
+                   icon=":material/celebration:")
+        if st.button("Back to Sensei", icon=":material/arrow_back:"):
             go('study_menu')
             st.rerun()
         st.stop()
@@ -622,7 +721,7 @@ elif st.session_state['screen'] == 'drill':
     with top_l:
         st.caption(f"Card {idx + 1} / {len(deck)}  |  Score: {score}")
     with top_r:
-        if st.button("⬅️ Menu", key="drill_menu"):
+        if st.button("Menu", icon=":material/home:", key="drill_menu"):
             go_menu(); st.rerun()
 
     # prompt — always shows the CURRENT card being tested
@@ -650,23 +749,26 @@ elif st.session_state['screen'] == 'drill':
             typed = st.text_input("Type answer (Japanese or romaji):", label_visibility="collapsed")
             col_check, col_skip = st.columns([1, 1])
             with col_check:
-                check_clicked = st.form_submit_button("✅ Check", use_container_width=True)
+                check_clicked = st.form_submit_button("Check", icon=":material/check:",
+                                                      type="primary", use_container_width=True)
             with col_skip:
-                skip_clicked = st.form_submit_button("⏭️ Skip", use_container_width=True)
+                skip_clicked = st.form_submit_button("Skip", icon=":material/skip_next:",
+                                                     use_container_width=True)
 
         if check_clicked and typed.strip():
             _drill_evaluate(typed.strip())
             st.rerun()
         if skip_clicked:
             _, display_ans, _, _ = _drill_label(card, dtype)
-            st.session_state['drill_feedback']        = f"⏭️  Skipped — {display_ans}"
+            st.session_state['drill_feedback']        = f"Skipped  —  {display_ans}"
             st.session_state['drill_fb_class']        = 'skip-fb'
             st.session_state['drill_answered']        = True
             st.session_state['drill_pending_advance'] = True
             st.rerun()
     else:
         # Next advances the index and loads the new card
-        if st.button("▶️  Next card", use_container_width=True):
+        if st.button("Next card", icon=":material/arrow_forward:",
+                     type="primary", use_container_width=True):
             if st.session_state['drill_pending_advance']:
                 st.session_state['drill_index'] += 1
             _prep_drill_card()
@@ -683,8 +785,8 @@ elif st.session_state['screen'] == 'conversation':
     # top bar
     t1, t2, t3, t4 = st.columns([3, 1, 1, 1])
     with t1:
-        st.markdown(f"<span style='color:#00ccff;font-weight:bold;'>にほんごライフ</span>"
-                    f" — <span style='color:#aaa;'>{npc['npc_japanese']} / {npc['npc_english']}</span>",
+        st.markdown(f"<span class='topbar-logo'>にほんごライフ</span>"
+                    f" &nbsp;<span class='topbar-npc'>{npc['npc_japanese']} / {npc['npc_english']}</span>",
                     unsafe_allow_html=True)
     with t2:
         show_r = st.toggle("Romaji", value=st.session_state['show_romaji'], key="romaji_toggle")
@@ -692,11 +794,11 @@ elif st.session_state['screen'] == 'conversation':
             st.session_state['show_romaji'] = show_r
             st.rerun()
     with t3:
-        if st.button("💡 Hint"):
+        if st.button("Hint", icon=":material/lightbulb:"):
             st.session_state['hint_visible'] = not st.session_state['hint_visible']
             st.rerun()
     with t4:
-        if st.button("⬅️ Menu"):
+        if st.button("Menu", icon=":material/home:"):
             go_menu(); st.rerun()
 
     # hint panel
@@ -716,23 +818,49 @@ elif st.session_state['screen'] == 'conversation':
 
     st.markdown("---")
 
-    # chat log
-    chat_html = ""
-    for entry in st.session_state['chat_log']:
-        css  = entry['css']
-        text = entry['text'].replace('<', '&lt;').replace('>', '&gt;')
-        # skip romaji lines if toggle is off
-        if css == 'romaji-line' and not st.session_state['show_romaji']:
-            continue
-        chat_html += f"<div class='{css}'>{text}</div>"
+    # ── conversation log rendered as native chat bubbles ──
+    # The chat_log still stores the same flat entries; here we walk it and group
+    # each NPC line with its following romaji line into one bubble. No game state
+    # is changed — this is presentation only.
+    entries = st.session_state['chat_log']
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        css   = entry['css']
+        raw   = entry['text']
 
-    st.markdown(
-        f"<div style='min-height:260px;max-height:400px;overflow-y:auto;"
-        f"background:#0a0a0a;border:1px solid #222;border-radius:8px;padding:16px;'>"
-        f"{chat_html}"
-        f"</div>",
-        unsafe_allow_html=True
-    )
+        if css == 'sys-line':
+            label = raw.strip('─— ').strip()
+            st.markdown(f"<div class='chat-sys'>{html.escape(label)}</div>", unsafe_allow_html=True)
+            i += 1
+
+        elif css == 'npc-line':
+            name, _, body = raw.partition(':  ')
+            if not body:
+                name, body = npc['npc_japanese'], raw
+            romaji = None
+            if i + 1 < len(entries) and entries[i + 1]['css'] == 'romaji-line':
+                romaji = entries[i + 1]['text'].strip()
+                i += 1
+            with st.chat_message("assistant", avatar=":material/person:"):
+                inner = (f"<div class='chat-name'>{html.escape(name.strip())}</div>"
+                         f"<div class='chat-jp'>{html.escape(body.strip())}</div>")
+                if romaji and st.session_state['show_romaji']:
+                    inner += f"<div class='chat-ro'>{html.escape(romaji)}</div>"
+                st.markdown(inner, unsafe_allow_html=True)
+            i += 1
+
+        elif css == 'player-line':
+            _, _, body = raw.partition(':  ')
+            body = body or raw
+            with st.chat_message("user", avatar=":material/face:"):
+                st.markdown(f"<div class='chat-name'>You</div>"
+                            f"<div class='chat-jp'>{html.escape(body.strip())}</div>",
+                            unsafe_allow_html=True)
+            i += 1
+
+        else:  # stray romaji-line (toggle was on at speak time) — already grouped above
+            i += 1
 
     st.markdown("")
 
@@ -740,14 +868,16 @@ elif st.session_state['screen'] == 'conversation':
     with st.form(key=f"conv_form_{st.session_state['line_idx']}", clear_on_submit=True):
         user_input = st.text_input(
             "Your reply:",
-            placeholder="Type in Japanese… (IME ok)",
+            placeholder="Type in Japanese…  (IME ok)",
             label_visibility="collapsed"
         )
         col_submit, col_next = st.columns([1, 1])
         with col_submit:
-            submit = st.form_submit_button("Send ➤", use_container_width=True)
+            submit = st.form_submit_button("Send", icon=":material/send:",
+                                           type="primary", use_container_width=True)
         with col_next:
-            new_npc = st.form_submit_button("New NPC", use_container_width=True)
+            new_npc = st.form_submit_button("New NPC", icon=":material/refresh:",
+                                            use_container_width=True)
 
     if submit and user_input.strip():
         answer = user_input.strip()
@@ -771,8 +901,8 @@ elif st.session_state['screen'] == 'fill_blank':
 
     # finished?
     if idx >= len(lines):
-        st.success("🎉 Fill-in-the-blank practice complete!")
-        if st.button("⬅️  Back to menu"):
+        st.success("Fill-in-the-blank practice complete.", icon=":material/celebration:")
+        if st.button("Back to menu", icon=":material/home:"):
             go_menu(); st.rerun()
         st.stop()
 
@@ -782,15 +912,15 @@ elif st.session_state['screen'] == 'fill_blank':
     with top_l:
         st.caption(f"{idx + 1} / {len(lines)}")
     with top_r:
-        if st.button("⬅️ Menu", key="fill_menu"):
+        if st.button("Menu", icon=":material/home:", key="fill_menu"):
             go_menu(); st.rerun()
 
     q   = st.session_state.get('fb_question', '')
     tr  = st.session_state.get('fb_translation', '')
     ans = st.session_state['fb_answer']
 
-    st.markdown(f"<div class='drill-prompt'>{q}</div>", unsafe_allow_html=True)
-    st.markdown(f"<p style='text-align:center;color:#aaa;'>({tr})</p>", unsafe_allow_html=True)
+    st.markdown(f"<div class='fill-question'>{html.escape(q)}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='fill-translate'>{html.escape(tr)}</div>", unsafe_allow_html=True)
 
     # feedback
     if st.session_state['fb_feedback']:
@@ -805,11 +935,11 @@ elif st.session_state['screen'] == 'fill_blank':
             with cols[i % 2]:
                 if st.button(opt, key=f"fill_mc_{i}", use_container_width=True):
                     if opt == ans:
-                        st.session_state['fb_feedback'] = f"✅  Correct!  {ans}"
+                        st.session_state['fb_feedback'] = f"Correct  —  {ans}"
                         st.session_state['fb_fb_class'] = 'correct-fb'
                         st.session_state['stats_correct'] += 1
                     else:
-                        st.session_state['fb_feedback'] = f"❌  Answer: {ans}"
+                        st.session_state['fb_feedback'] = f"Answer:  {ans}"
                         st.session_state['fb_fb_class'] = 'wrong-fb'
                         st.session_state['stats_wrong'] += 1
                     st.session_state['fb_answered'] = True
@@ -819,13 +949,14 @@ elif st.session_state['screen'] == 'fill_blank':
         st.markdown("---")
         skip_col, _ = st.columns([1, 3])
         with skip_col:
-            if st.button("⏭️ Skip", use_container_width=True):
-                st.session_state['fb_feedback'] = f"⏭️  Skipped — {ans}"
+            if st.button("Skip", icon=":material/skip_next:", use_container_width=True):
+                st.session_state['fb_feedback'] = f"Skipped  —  {ans}"
                 st.session_state['fb_fb_class'] = 'skip-fb'
                 st.session_state['fb_answered'] = True
                 st.session_state['fb_index']   += 1
                 st.rerun()
     else:
-        if st.button("▶️  Next question", use_container_width=True):
+        if st.button("Next question", icon=":material/arrow_forward:",
+                     type="primary", use_container_width=True):
             _prep_fill_card()
             st.rerun()
