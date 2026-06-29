@@ -3,7 +3,7 @@
 **A Japanese social RPG that teaches the language by making you talk your way through it.** Study
 with Sensei, then go into town and hold conversations with NPCs, typing your replies in Japanese.
 
-**Live demo:** [YOUR-STREAMLIT-URL]   ·   Built with Streamlit · Python · pandas
+**Live demo:** (https://nihongolife.streamlit.app/)   ·   Built with Streamlit · Python · pandas
 
 ---
 
